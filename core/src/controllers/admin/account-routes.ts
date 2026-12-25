@@ -452,11 +452,18 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
                     logs: Array.isArray(accountLogs) ? accountLogs : [],
                 });
 
-                const allLogs = ctx.provider.getLogs('', { limit: 100 });
-                ctx.io.to('account:all').emit('logs:snapshot', {
-                    accountId: 'all',
-                    logs: Array.isArray(allLogs) ? allLogs : [],
-                });
+                const { runWithAuth } = require('../../services/auth-context');
+                for (const s of ctx.io.sockets.sockets.values()) {
+                    if (s.data?.subscribedAll) {
+                        runWithAuth(s.data.authUser || null, () => {
+                            const allLogs = ctx.provider.getLogs('all', { limit: 100 });
+                            s.emit('logs:snapshot', {
+                                accountId: 'all',
+                                logs: Array.isArray(allLogs) ? allLogs : [],
+                            });
+                        });
+                    }
+                }
             }
 
             res.json({ ok: true, data });
@@ -763,11 +770,22 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
         }
     });
 
-    app.get('/api/settings/login-config', (_req: Request, res: Response) => {
+    app.get('/api/settings/login-config', (req: Request, res: Response) => {
         try {
             const loginSettings = store.getLoginSettings
                 ? store.getLoginSettings()
                 : { wechatQrLogin: true, qqQrLogin: false, napCatEndpoint: '', napCatSignature: '' };
+            const auth: any = (req as any).authUser || {};
+            if (auth.role !== 'admin') {
+                res.json({
+                    ok: true,
+                    data: {
+                        wechatQrLogin: loginSettings.wechatQrLogin !== false,
+                        qqQrLogin: loginSettings.qqQrLogin === true,
+                    },
+                });
+                return;
+            }
             res.json({ ok: true, data: loginSettings });
         } catch (e: any) {
             handleApiError(res, e);
