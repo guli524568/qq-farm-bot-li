@@ -24,51 +24,71 @@ const realtimeLogBatcher = createRealtimeLogBatcher({
 
 const {
     resolveAccId,
+    findSession,
+    getSessionRejection,
+    getAccountList,
 } = require('./middleware');
+const { runWithAuth } = require('../../services/auth-context');
 
 function applySocketSubscription(ctx: AdminContext, socket: any, accountRef: string = ''): void {
-    const incoming = String(accountRef || '').trim();
-    const resolved = incoming && incoming !== 'all' ? resolveAccId(ctx, incoming) : '';
+    runWithAuth(socket.data.authUser || null, () => {
+        const incoming = String(accountRef || '').trim();
+        let resolved = '';
+        let isAll = !incoming || incoming === 'all';
+        if (!isAll) {
+            try {
+                resolved = resolveAccId(ctx, incoming) || '';
+            } catch {
+                resolved = '';
+            }
+            if (!resolved) {
+                socket.emit('subscribed', { accountId: incoming, error: '账号不存在或无权访问' });
+                return;
+            }
+        }
 
-    for (const room of socket.rooms) {
-        if (room.startsWith('account:')) socket.leave(room);
-    }
-    if (resolved) {
-        socket.join(`account:${resolved}`);
+        for (const room of Array.from(socket.rooms as Set<string>)) {
+            if (room.startsWith('account:')) socket.leave(room);
+        }
+        socket.data.subscribedAll = isAll;
         socket.data.accountId = resolved;
-    } else {
-        socket.join('account:all');
-        socket.data.accountId = '';
-    }
-    socket.emit('subscribed', { accountId: socket.data.accountId || 'all' });
 
-    try {
-        const targetId = socket.data.accountId || '';
-        if (targetId && ctx.provider && typeof ctx.provider.getStatus === 'function') {
-            const currentStatus = ctx.provider.getStatus(targetId);
-            socket.emit('status:update', { accountId: targetId, status: currentStatus });
+        if (isAll) {
+            // 普通用户与管理员都只加入自己有权限的账号房间，避免共享房间串数据。
+            const list = getAccountList(ctx);
+            for (const account of list) {
+                if (account && account.id) socket.join(`account:${account.id}`);
+            }
+        } else {
+            socket.join(`account:${resolved}`);
         }
-        if (ctx.provider && typeof ctx.provider.getLogs === 'function') {
-            // 冗余缓存：逐块务农日志密集，前端要先聚合再截断，快照给足原始行
-            let currentLogs: any[] = ctx.provider.getLogs(targetId, { limit: 500 });
-            if (!Array.isArray(currentLogs)) currentLogs = [];
+        socket.emit('subscribed', { accountId: resolved || 'all' });
 
-            socket.emit('logs:snapshot', {
-                accountId: targetId || 'all',
-                logs: currentLogs,
-            });
+        try {
+            const targetId = socket.data.accountId || '';
+            if (targetId && ctx.provider && typeof ctx.provider.getStatus === 'function') {
+                const currentStatus = ctx.provider.getStatus(targetId);
+                socket.emit('status:update', { accountId: targetId, status: currentStatus });
+            }
+            if (ctx.provider && typeof ctx.provider.getLogs === 'function') {
+                let currentLogs: any[] = ctx.provider.getLogs(targetId || 'all', { limit: 500 });
+                if (!Array.isArray(currentLogs)) currentLogs = [];
+                socket.emit('logs:snapshot', {
+                    accountId: targetId || 'all',
+                    logs: currentLogs,
+                });
+            }
+            if (ctx.provider && typeof ctx.provider.getAccountLogs === 'function') {
+                let currentAccountLogs: any[] = ctx.provider.getAccountLogs(100);
+                if (!Array.isArray(currentAccountLogs)) currentAccountLogs = [];
+                socket.emit('account-logs:snapshot', {
+                    logs: currentAccountLogs,
+                });
+            }
+        } catch {
+            // ignore snapshot push errors
         }
-        if (ctx.provider && typeof ctx.provider.getAccountLogs === 'function') {
-            let currentAccountLogs: any[] = ctx.provider.getAccountLogs(100);
-            if (!Array.isArray(currentAccountLogs)) currentAccountLogs = [];
-
-            socket.emit('account-logs:snapshot', {
-                logs: currentAccountLogs,
-            });
-        }
-    } catch {
-        // ignore snapshot push errors
-    }
+    });
 }
 
 function setupSocketIO(ctx: AdminContext): void {
@@ -89,10 +109,16 @@ function setupSocketIO(ctx: AdminContext): void {
             ? String(socket.handshake.headers['x-admin-token'])
             : '';
         const token = authToken || headerToken;
-        if (!token || !ctx.tokens.has(token)) {
+        const session = token ? findSession(ctx, token) : null;
+        if (!session) {
             return next(new Error('Unauthorized'));
         }
+        const rejection = getSessionRejection(session);
+        if (rejection) {
+            return next(new Error(rejection.message));
+        }
         socket.data.adminToken = token;
+        socket.data.authUser = session;
         return next();
     });
 
@@ -151,7 +177,9 @@ function setupSocketIO(ctx: AdminContext): void {
         socket.emit('ready', { ok: true, ts: Date.now(), webBuildId: getActiveWebBuildId() });
 
         socket.on('subscribe', (payload: any) => {
-            if (!ctx.tokens.has(socket.data.adminToken)) return socket.disconnect(true);
+            const fresh = findSession(ctx, socket.data.adminToken);
+            if (!fresh || getSessionRejection(fresh)) return socket.disconnect(true);
+            socket.data.authUser = fresh;
             const body = (payload && typeof payload === 'object') ? payload : {};
             applySocketSubscription(ctx, socket, body.accountId || '');
         });

@@ -8,7 +8,7 @@ const adminStore = require('../../models/admin-store');
 const { writeJsonFileAtomic } = require('../../services/json-db');
 
 const DEFAULT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const DEFAULT_MAX_SESSIONS = 32;
+const DEFAULT_MAX_SESSIONS = 512;
 
 export interface PersistentTokenSetOptions {
     filePath?: string;
@@ -19,17 +19,25 @@ export interface PersistentTokenSetOptions {
 }
 
 export interface PersistentTokenSet {
-    add: (token: string) => PersistentTokenSet;
+    add: (token: string, userId?: string) => PersistentTokenSet;
     has: (token: string) => boolean;
+    getUserId: (token: string) => string | null;
+    revokeUser: (userId: string, exceptToken?: string) => number;
     delete: (token: string) => boolean;
     clear: () => void;
     readonly size: number;
     snapshot: () => { has: (token: string) => boolean };
 }
 
+interface SessionRecord {
+    issuedAt: number;
+    userId: string;
+}
+
 interface PersistedSessionEntry {
     hash: string;
     issuedAt: number;
+    userId?: string;
 }
 
 function hashToken(rawToken: string): string {
@@ -48,18 +56,21 @@ function createPersistentTokenSet(options: PersistentTokenSetOptions = {}): Pers
     const maxSessions = Math.max(1, Number(options.maxSessions) || DEFAULT_MAX_SESSIONS);
 
     let credentialFingerprint = '';
-    const sessions = new Map<string, number>();
+    const sessions = new Map<string, SessionRecord>();
 
     const persist = (): void => {
-        const list: PersistedSessionEntry[] = Array.from(sessions, ([hash, issuedAt]) => ({ hash, issuedAt }));
+        const list: PersistedSessionEntry[] = Array.from(
+            sessions,
+            ([hash, record]) => ({ hash, issuedAt: record.issuedAt, userId: record.userId }),
+        );
         writeJsonFileAtomic(filePath, { credentialFingerprint, sessions: list });
         if (process.platform !== 'win32') fs.chmodSync(filePath, 0o600);
     };
 
     const pruneExpired = (currentTime: number): boolean => {
         let changed = false;
-        for (const [hash, issuedAt] of sessions.entries()) {
-            if (!hash || !Number.isFinite(issuedAt) || currentTime - issuedAt >= ttlMs) {
+        for (const [hash, record] of sessions.entries()) {
+            if (!hash || !Number.isFinite(record.issuedAt) || currentTime - record.issuedAt >= ttlMs) {
                 sessions.delete(hash);
                 changed = true;
             }
@@ -78,6 +89,20 @@ function createPersistentTokenSet(options: PersistentTokenSetOptions = {}): Pers
         return true;
     };
 
+    const isEntryValid = (hash: string): SessionRecord | null => {
+        if (!ensureFingerprintCurrent()) return null;
+        const currentTime = now();
+        const record = sessions.get(hash);
+        if (!record) return null;
+        if (currentTime - record.issuedAt >= ttlMs) {
+            sessions.delete(hash);
+            pruneExpired(currentTime);
+            persist();
+            return null;
+        }
+        return record;
+    };
+
     const loadInitial = (): void => {
         const currentTime = now();
         credentialFingerprint = getFingerprint();
@@ -93,15 +118,16 @@ function createPersistentTokenSet(options: PersistentTokenSetOptions = {}): Pers
             for (const item of parsed.sessions) {
                 const hash = typeof item?.hash === 'string' ? item.hash.trim() : '';
                 const issuedAt = Number(item?.issuedAt);
+                const userId = typeof item?.userId === 'string' && item.userId.trim() ? item.userId.trim() : 'admin';
                 if (!/^[a-f0-9]{64}$/i.test(hash) || !Number.isFinite(issuedAt)) continue;
                 if (currentTime - issuedAt < ttlMs) {
-                    sessions.set(hash, issuedAt);
+                    sessions.set(hash, { issuedAt, userId });
                 }
             }
             if (sessions.size > maxSessions) {
-                const sorted = [...sessions.entries()].sort((a, b) => b[1] - a[1]).slice(0, maxSessions);
+                const sorted = [...sessions.entries()].sort((a, b) => b[1].issuedAt - a[1].issuedAt).slice(0, maxSessions);
                 sessions.clear();
-                for (const [hash, issuedAt] of sorted) sessions.set(hash, issuedAt);
+                for (const [hash, record] of sorted) sessions.set(hash, record);
                 persist();
             } else if (sessions.size !== parsed.sessions.length) {
                 persist();
@@ -114,7 +140,7 @@ function createPersistentTokenSet(options: PersistentTokenSetOptions = {}): Pers
     loadInitial();
 
     const api: PersistentTokenSet = {
-        add(rawToken: string): PersistentTokenSet {
+        add(rawToken: string, userId?: string): PersistentTokenSet {
             const token = String(rawToken || '').trim();
             if (!token) return api;
             ensureFingerprintCurrent();
@@ -127,7 +153,8 @@ function createPersistentTokenSet(options: PersistentTokenSetOptions = {}): Pers
                 if (!oldestKey) break;
                 sessions.delete(oldestKey);
             }
-            sessions.set(hash, currentTime);
+            const uid = String(userId || 'admin').trim() || 'admin';
+            sessions.set(hash, { issuedAt: currentTime, userId: uid });
             persist();
             return api;
         },
@@ -135,18 +162,29 @@ function createPersistentTokenSet(options: PersistentTokenSetOptions = {}): Pers
         has(rawToken: string): boolean {
             const token = String(rawToken || '').trim();
             if (!token) return false;
-            if (!ensureFingerprintCurrent()) return false;
-            const currentTime = now();
-            const hash = hashToken(token);
-            const issuedAt = sessions.get(hash);
-            if (issuedAt === undefined) return false;
-            if (currentTime - issuedAt >= ttlMs) {
-                sessions.delete(hash);
-                pruneExpired(currentTime);
-                persist();
-                return false;
+            return isEntryValid(hashToken(token)) !== null;
+        },
+
+        getUserId(rawToken: string): string | null {
+            const token = String(rawToken || '').trim();
+            if (!token) return null;
+            const record = isEntryValid(hashToken(token));
+            return record ? record.userId : null;
+        },
+
+        revokeUser(userId: string, exceptToken?: string): number {
+            const uid = String(userId || '').trim();
+            if (!uid) return 0;
+            const keepHash = exceptToken ? hashToken(exceptToken) : '';
+            let removed = 0;
+            for (const [hash, record] of sessions.entries()) {
+                if (record.userId === uid && hash !== keepHash) {
+                    sessions.delete(hash);
+                    removed++;
+                }
             }
-            return true;
+            if (removed > 0) persist();
+            return removed;
         },
 
         delete(rawToken: string): boolean {
