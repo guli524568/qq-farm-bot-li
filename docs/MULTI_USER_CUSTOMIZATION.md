@@ -45,3 +45,7 @@ UI 与多用户/卡密体系来自 `guli524568/qq-farm-bot` 的 `feature/multi-u
 - 多用户逻辑冒烟测试（配额、跨用户写隔离、持久化会话角色保持、按用户注销、到期拦截与卡密恢复）：5/5 通过。
 - 真实 HTTP 端到端集成测试（启动 `startAdminServer` 验证登录、卡密注册、账号隔离、403 管理员守卫、NapCat 字段脱敏、公告读写权限、到期自助续费、禁用踢下线）：10/10 通过。
 - li 原版相关单测（账号增删/重启逻辑、SMTP/邮件、系统配置持久化、游历协议等）：81/81 通过。
+
+## 设置页代码组织说明
+
+为便于模块化维护，`web/src/views/Settings.vue` 保留了完整的页面模板（模板内联以便 `vue-tsc` 做模板类型检查）与页面绑定，页面脚本逻辑抽取至 `web/src/views/settings/settings-setup.ts`（`useSettingsPage`），页面 scoped 样式抽取至 `web/src/views/settings/settings.css`（通过 `<style scoped src>` 引用）。业务逻辑与原单文件实现完全一致。

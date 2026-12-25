@@ -1,0 +1,488 @@
+.notification-type-option {
+  display: flex;
+  min-width: 0;
+  min-height: 42px;
+  flex: 1 1 auto;
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-surface-strong);
+
+  background: color-mix(in srgb, var(--ui-surface-strong) 58%, transparent);
+}
+
+.notification-type-label {
+  color: var(--ui-ink);
+  font-size: 13px;
+  font-weight: var(--fw-600);
+  line-height: 20px;
+}
+
+.system-update-card {
+  container-type: inline-size;
+}
+
+/* ==================== 系统设置布局 ==================== */
+/* 宽屏：左侧分区目录 + 右侧单列卡片；窄屏：目录退化成页首横向标签。
+   单列而不是两列栅格——卡片位置固定，加一块新配置不会让别处的卡跳位；
+   卡片内部自己排多列，横向空间不浪费。容器查询跟随内容宽度，不是视口。 */
+.settings-shell {
+  container-type: inline-size;
+}
+
+.settings-layout {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.settings-stack {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.settings-stack > [data-nav] {
+  scroll-margin-top: 16px;
+}
+
+/* 自动控制的分区在子组件里，不在 stack 的直接子级，滚动偏移要单独穿透。 */
+.settings-stack :deep([data-nav]) {
+  scroll-margin-top: 16px;
+}
+
+.settings-nav {
+  display: flex;
+  gap: 6px;
+  margin: 0 -2px;
+  padding: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.settings-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.settings-nav__item {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: 999px;
+  color: var(--ui-muted);
+  background: var(--ui-surface);
+  font-size: 13px;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    color 0.15s ease,
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.settings-nav__item:hover {
+  color: var(--ui-ink);
+}
+
+.settings-nav__item.is-active {
+  border-color: var(--ui-border);
+
+  border-color: color-mix(in srgb, var(--ui-primary) 40%, var(--ui-border));
+  color: var(--ui-primary);
+  background: var(--ui-primary-soft);
+  font-weight: var(--fw-600);
+}
+
+.settings-nav__item:focus-visible {
+  outline: 2px solid var(--ui-primary);
+  outline-offset: 2px;
+}
+
+.settings-nav__badge {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  color: var(--ui-blue);
+  background: var(--ui-blue-soft);
+  font-size: 11px;
+  font-weight: var(--fw-600);
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 宽屏：目录贴顶跟随滚动，当前分区用左侧主色竖线标出。
+   :has 是必须的——没有分区的 tab（自动控制未连通、牧场策略页）不渲染目录，
+   此时若仍按两列定义，内容会被挤进 148px 的窄列。 */
+@container (min-width: 1080px) {
+  .settings-layout:has(.settings-nav) {
+    grid-template-columns: 148px minmax(0, 1fr);
+    gap: 24px;
+  }
+
+  .settings-nav {
+    position: sticky;
+    top: 16px;
+    flex-direction: column;
+    gap: 2px;
+    align-self: start;
+    margin: 0;
+    padding: 4px 0;
+    overflow: visible;
+  }
+
+  .settings-nav__item {
+    justify-content: space-between;
+    min-height: 36px;
+    padding: 0 12px;
+    border: 0;
+    border-left: 2px solid var(--ui-border);
+    border-radius: 0 8px 8px 0;
+    background: transparent;
+  }
+
+  .settings-nav__item:hover {
+    background: var(--ui-surface-soft);
+
+    background: color-mix(in srgb, var(--ui-surface-soft) 70%, transparent);
+  }
+
+  .settings-nav__item.is-active {
+    border-left-color: var(--ui-primary);
+    color: var(--ui-ink);
+    background: var(--ui-primary-soft);
+
+    background: color-mix(in srgb, var(--ui-primary-soft) 60%, transparent);
+  }
+}
+
+/* ==================== 版本更新 ==================== */
+.update-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+
+/* 两栏同一结构：标题行（标题 + 状态，右侧操作）+ 内容，网格行内等高拉伸。 */
+.update-pane {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.update-pane--releases {
+  padding-top: 18px;
+  border-top: 1px solid var(--ui-border);
+}
+
+.update-pane__head {
+  display: flex;
+  min-height: 32px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.update-pane__heading {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.update-pane__title {
+  color: var(--ui-ink);
+  font-size: 14px;
+  font-weight: var(--fw-600);
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.update-pane__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.update-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: var(--fw-600);
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.update-state--ok {
+  background: var(--ui-primary-soft);
+
+  background: color-mix(in srgb, var(--ui-primary) 13%, transparent);
+  color: var(--ui-primary);
+}
+
+.update-state--pending,
+.update-state--busy {
+  background: var(--ui-blue-soft);
+  color: var(--ui-blue);
+}
+
+.update-state--warn {
+  background: var(--ui-warning-soft);
+  color: var(--ui-warning);
+}
+
+.update-state--muted {
+  border: 1px solid var(--ui-border);
+  background: var(--ui-surface-soft);
+  color: var(--ui-muted);
+}
+
+.update-facts {
+  margin: 0;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-surface-soft);
+}
+
+.update-fact {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 12px;
+  padding: 9px 12px;
+}
+
+.update-fact + .update-fact {
+  border-top: 1px solid var(--ui-border);
+}
+
+.update-fact dt {
+  color: var(--ui-muted);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.update-fact__value {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  overflow: hidden;
+  color: var(--ui-ink);
+  font-size: 13px;
+  font-weight: var(--fw-500);
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.update-fact__muted {
+  color: var(--ui-subtle);
+}
+
+.update-fact__sha {
+  flex-shrink: 0;
+  color: var(--ui-primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  font-weight: var(--fw-600);
+}
+
+.update-fact__subject {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.update-notice {
+  padding: 9px 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-control);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.update-notice--muted {
+  background: var(--ui-surface-soft);
+  color: var(--ui-muted);
+}
+
+.update-notice--warn {
+  border-color: var(--ui-border);
+
+  border-color: color-mix(in srgb, var(--ui-warning) 35%, var(--ui-border));
+  background: var(--ui-warning-soft);
+  color: var(--ui-ink);
+}
+
+.update-notice--info {
+  border-color: var(--ui-border);
+
+  border-color: color-mix(in srgb, var(--ui-blue) 30%, var(--ui-border));
+  background: var(--ui-blue-soft);
+  color: var(--ui-ink);
+}
+
+/* 可拉取提交与任务日志共用同一种块：标题行 + 内容。 */
+.update-block {
+  overflow: hidden;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-surface-soft);
+}
+
+.update-block__title {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  color: var(--ui-ink);
+  font-size: 13px;
+  font-weight: var(--fw-600);
+  line-height: 20px;
+}
+
+.update-block__count {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--ui-blue-soft);
+  color: var(--ui-blue);
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.update-commits {
+  display: flex;
+  max-height: 172px;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0 12px 10px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.update-commits__row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.update-commits__sha {
+  flex-shrink: 0;
+  color: var(--ui-primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.update-commits__subject {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--ui-ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.update-commits__author {
+  flex-shrink: 0;
+  color: var(--ui-muted);
+  font-size: 11px;
+}
+
+.update-job--running {
+  border-color: var(--ui-border);
+
+  border-color: color-mix(in srgb, var(--ui-blue) 35%, var(--ui-border));
+}
+
+.update-job--succeeded {
+  border-color: var(--ui-border);
+
+  border-color: color-mix(in srgb, var(--ui-primary) 35%, var(--ui-border));
+}
+
+.update-job--failed {
+  border-color: var(--ui-border);
+
+  border-color: color-mix(in srgb, var(--ui-danger) 40%, var(--ui-border));
+}
+
+.update-job__icon {
+  flex-shrink: 0;
+  font-size: 16px;
+}
+
+.update-job--running .update-job__icon {
+  color: var(--ui-blue);
+}
+
+.update-job--succeeded .update-job__icon {
+  color: var(--ui-primary);
+}
+
+.update-job--failed .update-job__icon {
+  color: var(--ui-danger);
+}
+
+.update-job__error {
+  padding: 0 12px 9px;
+  color: var(--ui-danger);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.update-job__log {
+  margin: 0;
+  padding: 10px 12px;
+  border-top: 1px solid var(--ui-border);
+  background: var(--ui-surface-soft);
+
+  background: color-mix(in srgb, var(--ui-ink) 4%, transparent);
+  color: var(--ui-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.update-error {
+  color: var(--ui-danger);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+@container (min-width: 860px) {
+  .update-workspace {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+    gap: 0;
+  }
+
+  .update-pane--status {
+    padding-right: 24px;
+  }
+
+  .update-pane--releases {
+    padding-top: 0;
+    padding-left: 24px;
+    border-top: none;
+    border-left: 1px solid var(--ui-border);
+  }
+}
