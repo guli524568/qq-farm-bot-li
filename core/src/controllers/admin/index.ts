@@ -15,6 +15,9 @@ const { createModuleLogger } = require('../../services/logger');
 
 const { createAdminContext } = require('./context');
 const { mountAuthRoutes } = require('./auth-routes');
+const { mountAdminUserRoutes } = require('./admin-user-routes');
+const { mountAnnouncementRoutes } = require('./announcement-routes');
+const { requireAdmin } = require('./middleware');
 const { mountAccountRoutes } = require('./account-routes');
 const { mountFarmRoutes } = require('./farm-routes');
 const { mountFriendRoutes } = require('./friend-routes');
@@ -175,6 +178,30 @@ function startAdminServer(dataProvider: any): void {
 
     // Mount route modules
     mountAuthRoutes(app, ctx);
+    mountAnnouncementRoutes(app);
+    mountAdminUserRoutes(app, ctx);
+
+    // 全局设置/系统维护类接口仅管理员可访问；普通用户只管理自己名下的账号。
+    const ADMIN_ONLY_PREFIXES = [
+        '/api/admin/',
+        '/api/giftcode',
+        '/api/system/update',
+        '/api/system/game-resources',
+        '/api/system/plant-images',
+        '/api/settings/system-config',
+        '/api/settings/login-config',
+        '/api/settings/device-presets',
+        '/api/settings/offline-reminder',
+        '/api/settings/theme',
+    ];
+    app.use((req: any, res: any, next: any) => {
+        const reqPath = String(req.path || '');
+        const isSharedLoginConfigRead = req.method === 'GET' && reqPath === '/api/settings/login-config';
+        if (!isSharedLoginConfigRead && ADMIN_ONLY_PREFIXES.some(prefix => reqPath === prefix || reqPath.startsWith(prefix))) {
+            return requireAdmin(req, res, next);
+        }
+        return next();
+    });
     mountWxLoginRoutes(app, ctx);
     mountQqLoginRoutes(app, ctx);
     mountFarmRoutes(app, ctx);
@@ -188,6 +215,19 @@ function startAdminServer(dataProvider: any): void {
     mountSmtpRoutes(app, ctx);
     mountGiftCodeRoutes(app, ctx);
     mountGameResourceSyncRoutes(app, ctx);
+
+    // JSON API error handler（保留 4xx 状态码，避免权限错误被吞成 500 或 HTML）
+    app.use((err: any, req: any, res: any, next: any) => {
+        if (res.headersSent) return next(err);
+        if (String(req.path || '').startsWith('/api')) {
+            const status = Number(err?.status || err?.statusCode);
+            return res.status(Number.isFinite(status) && status >= 400 && status < 600 ? status : 500).json({
+                ok: false,
+                error: String(err?.message || 'Internal error'),
+            });
+        }
+        return next(err);
+    });
 
     // SPA fallback
     app.get('*', (req: any, res: any) => {
