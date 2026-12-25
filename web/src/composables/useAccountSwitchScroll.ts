@@ -1,104 +1,205 @@
-import { getCurrentInstance, onUnmounted } from 'vue'
+import { storeToRefs } from 'pinia'
+import { nextTick, watch } from 'vue'
+import { useAccountStore } from '@/stores/account'
 
-export interface SavedScrollPosition {
+const MAIN_CONTAINER = '#farm-page-content'
+/** 切号后的保护窗口：期间持续还原滚动位置，并抑制「数据暂时为空」导致的子页回退。 */
+export const ACCOUNT_SWITCH_WINDOW_MS = 3000
+const USER_SIGNALS: string[] = ['wheel', 'touchstart', 'pointerdown', 'keydown']
+
+interface ScrollEntry {
+  el: HTMLElement
+  top: number
+  left: number
+  selector: string
+}
+
+interface ScrollSnapshot {
+  routeKey: string
+  entries: ScrollEntry[]
   windowX: number
   windowY: number
-  containers: Array<{ el: HTMLElement, top: number, left: number }>
 }
 
-let pendingPosition: SavedScrollPosition | null = null
-let lastRestoredPosition: SavedScrollPosition | null = null
-let restoreTimers: ReturnType<typeof setTimeout>[] = []
-let restoreToken = 0
-let lastSwitchAt = 0
+let pendingSnapshot: ScrollSnapshot | null = null
+let pendingAt = 0
+let switchingUntil = 0
+let activeCancel: (() => void) | null = null
 
-function clearRestoreTimers() {
-  for (const timer of restoreTimers)
-    clearTimeout(timer)
-  restoreTimers = []
+/**
+ * 切号后的短暂窗口。切号会清空 status / 活动快照，页面不应因为数据暂时为空
+ * 就退出当前子页（例如星砂活动详情被误判为「不可用」而跳回活动目录）。
+ */
+export function isAccountSwitching() {
+  return Date.now() < switchingUntil
 }
 
-function collectContainers(): Array<{ el: HTMLElement, top: number, left: number }> {
-  const containers: Array<{ el: HTMLElement, top: number, left: number }> = []
-  const all = document.querySelectorAll<HTMLElement>('main, [data-scroll-root], .overflow-y-auto, .overflow-auto')
-  for (const el of Array.from(all)) {
-    if (el.scrollTop !== 0 || el.scrollLeft !== 0)
-      containers.push({ el, top: el.scrollTop, left: el.scrollLeft })
+function currentRouteKey() {
+  return `${window.location.pathname}${window.location.search}`
+}
+
+function isScrollable(el: HTMLElement) {
+  // 先读几何信息做廉价过滤，避免对页面里每个元素都调用 getComputedStyle
+  const overflowsY = el.scrollHeight > el.clientHeight + 1
+  const overflowsX = el.scrollWidth > el.clientWidth + 1
+  if (!overflowsY && !overflowsX)
+    return false
+  const style = getComputedStyle(el)
+  const scrollableY = /auto|scroll|overlay/.test(style.overflowY)
+  const scrollableX = /auto|scroll|overlay/.test(style.overflowX)
+  return (scrollableY && overflowsY) || (scrollableX && overflowsX)
+}
+
+/** 稳定选择器只用标签名 + nth-child，避免 Tailwind 类名里的 : / 等字符破坏选择器。 */
+function scrollSelector(el: HTMLElement, root: HTMLElement) {
+  if (el.id)
+    return `#${typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(el.id) : el.id}`
+  const parts: string[] = []
+  let node: HTMLElement | null = el
+  while (node && node !== root) {
+    const parent: HTMLElement | null = node.parentElement
+    if (!parent)
+      break
+    const index = Array.prototype.indexOf.call(parent.children, node) + 1
+    parts.unshift(`${node.tagName.toLowerCase()}:nth-child(${index})`)
+    node = parent
   }
-  return containers
+  return parts.length ? `${MAIN_CONTAINER} > ${parts.join(' > ')}` : MAIN_CONTAINER
 }
 
-function applyPosition(position: SavedScrollPosition) {
-  if (Math.abs(window.scrollX - position.windowX) > 1 || Math.abs(window.scrollY - position.windowY) > 1)
-    window.scrollTo(position.windowX, position.windowY)
-  for (const item of position.containers) {
-    if (!item.el.isConnected)
+function capture(): ScrollSnapshot | null {
+  const root = document.querySelector<HTMLElement>(MAIN_CONTAINER)
+  if (!root)
+    return null
+
+  const entries: ScrollEntry[] = []
+  const candidates = [root, ...Array.from(root.querySelectorAll<HTMLElement>('*'))]
+  for (const el of candidates) {
+    if (!isScrollable(el))
       continue
-    if (Math.abs(item.el.scrollTop - item.top) > 1 || Math.abs(item.el.scrollLeft - item.left) > 1) {
-      item.el.scrollTop = item.top
-      item.el.scrollLeft = item.left
-    }
+    entries.push({
+      el,
+      top: el.scrollTop,
+      left: el.scrollLeft,
+      selector: scrollSelector(el, root),
+    })
   }
-}
 
-/** 切号前调用：记录当前页面和所有内部滚动容器的位置，并在后续一段时间持续还原。 */
-export function beginAccountSwitch(options: { durationMs?: number } = {}) {
-  const position: SavedScrollPosition = {
+  return {
+    routeKey: currentRouteKey(),
+    entries,
     windowX: window.scrollX,
     windowY: window.scrollY,
-    containers: collectContainers(),
-  }
-  pendingPosition = position
-  lastRestoredPosition = position
-  lastSwitchAt = Date.now()
-  const token = ++restoreToken
-  clearRestoreTimers()
-
-  // 数据按接口分批回来时 DOM 高度会多次变化，分多个时间点反复把位置拉回来
-  const delays = [0, 50, 150, 300, 600, 1000, 1600, 2400, 3200]
-  const duration = options.durationMs ?? 3500
-  for (const delay of delays) {
-    if (delay > duration)
-      break
-    const timer = setTimeout(() => {
-      if (token !== restoreToken)
-        return
-      applyPosition(position)
-    }, delay)
-    restoreTimers.push(timer)
-  }
-  const clearTimer = setTimeout(() => {
-    if (token === restoreToken)
-      pendingPosition = null
-  }, duration)
-  restoreTimers.push(clearTimer)
-}
-
-/** 布局挂载后调用一次：绑定用户主动滚动则停止自动还原，避免和用户抢滚动条。 */
-export function setupAccountSwitchScrollGuard() {
-  const stopAutoRestore = () => {
-    if (pendingPosition && Date.now() - lastSwitchAt > 120)
-      clearRestoreTimers()
-  }
-  window.addEventListener('wheel', stopAutoRestore, { passive: true })
-  window.addEventListener('touchstart', stopAutoRestore, { passive: true })
-  window.addEventListener('keydown', stopAutoRestore)
-
-  return () => {
-    window.removeEventListener('wheel', stopAutoRestore)
-    window.removeEventListener('touchstart', stopAutoRestore)
-    window.removeEventListener('keydown', stopAutoRestore)
   }
 }
 
-/** 组件卸载时清理（仅用于单独使用 hook 的场景）。 */
-export function useAccountSwitchScrollGuard() {
-  if (!getCurrentInstance())
-    return
-  const cleanup = setupAccountSwitchScrollGuard()
-  onUnmounted(cleanup)
+/** 右上角账号菜单在 setCurrentAccount 之前调用，记录最精确的切号前位置。 */
+export function beginAccountSwitch() {
+  pendingSnapshot = capture()
+  pendingAt = Date.now()
 }
 
-export function getPendingAccountSwitchScroll() {
-  return pendingPosition || (Date.now() - lastSwitchAt < 3000 ? lastRestoredPosition : null)
+function restore(snapshot: ScrollSnapshot) {
+  activeCancel?.()
+
+  let cancelled = false
+  let frame = 0
+  let observer: MutationObserver | null = null
+  const timers: number[] = []
+
+  function finish() {
+    if (cancelled)
+      return
+    cancelled = true
+    if (frame)
+      cancelAnimationFrame(frame)
+    observer?.disconnect()
+    for (const timer of timers)
+      window.clearTimeout(timer)
+    for (const type of USER_SIGNALS)
+      window.removeEventListener(type, onUserSignal, true)
+    if (activeCancel === finish)
+      activeCancel = null
+  }
+
+  function apply() {
+    if (cancelled)
+      return
+    // 切号伴随正常路由跳转时不要干扰新页面的滚动位置
+    if (currentRouteKey() !== snapshot.routeKey) {
+      finish()
+      return
+    }
+    if (snapshot.windowY !== window.scrollY || snapshot.windowX !== window.scrollX)
+      window.scrollTo(snapshot.windowX, snapshot.windowY)
+
+    for (const entry of snapshot.entries) {
+      const el = entry.el.isConnected ? entry.el : document.querySelector<HTMLElement>(entry.selector)
+      if (!el)
+        continue
+      // 数据还没回来时容器高度不足，设置会被浏览器钳制；后续轮次会再次尝试
+      if (Math.abs(el.scrollTop - entry.top) > 1)
+        el.scrollTop = entry.top
+      if (Math.abs(el.scrollLeft - entry.left) > 1)
+        el.scrollLeft = entry.left
+    }
+  }
+
+  function schedule() {
+    if (cancelled || frame)
+      return
+    frame = requestAnimationFrame(() => {
+      frame = 0
+      apply()
+    })
+  }
+
+  function onUserSignal() {
+    // 用户一旦开始触摸 / 滚轮 / 按键，立即交还滚动控制权
+    finish()
+  }
+
+  for (const type of USER_SIGNALS)
+    window.addEventListener(type, onUserSignal, { capture: true, passive: true })
+
+  const root = document.querySelector<HTMLElement>(MAIN_CONTAINER)
+  if (root) {
+    observer = new MutationObserver(schedule)
+    observer.observe(root, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ['class', 'style'],
+    })
+  }
+
+  void nextTick().then(schedule)
+  schedule()
+  for (const delay of [30, 120, 300, 600, 1000, 1600, 2200, 2800])
+    timers.push(window.setTimeout(schedule, delay))
+  timers.push(window.setTimeout(finish, ACCOUNT_SWITCH_WINDOW_MS))
+
+  activeCancel = finish
+}
+
+/**
+ * 在布局层常驻：任何入口改变 currentAccountId（右上角菜单、账号管理、首次自动选中）
+ * 都保持当前页面与滚动位置。flush: 'sync' 保证在 status 被清空、DOM 更新前取到旧位置。
+ */
+export function useAccountSwitchScrollPreserve() {
+  const { currentAccountId } = storeToRefs(useAccountStore())
+
+  watch(currentAccountId, (next, previous) => {
+    if (next === previous || !next)
+      return
+
+    switchingUntil = Date.now() + ACCOUNT_SWITCH_WINDOW_MS
+    const snapshot = pendingSnapshot && Date.now() - pendingAt < 1000
+      ? pendingSnapshot
+      : capture()
+    pendingSnapshot = null
+    if (snapshot)
+      restore(snapshot)
+  }, { flush: 'sync' })
 }
