@@ -3,6 +3,8 @@ export {};
 
 const { ensureDataDir } = require('../../config/runtime-paths');
 const { readJsonFileStrict, writeJsonFileAtomic, storageError } = require('../../services/json-db');
+const userStore = require('../user-store');
+const { getCurrentAuth, isAdminAuth } = require('../../services/auth-context');
 
 const { ACCOUNTS_FILE } = require('./shared-state');
 let accountsCache: AccountsData | null = null;
@@ -47,7 +49,6 @@ function normalizeAccountsData(raw: unknown): AccountsData {
     const maxId = accounts.reduce((m: number, a: any) => Math.max(m, Number.parseInt(a && a.id, 10) || 0), 0);
     let nextId = Number.parseInt(data.nextId, 10);
     if (!Number.isFinite(nextId) || nextId <= 0) nextId = maxId + 1;
-    if (accounts.length === 0) nextId = 1;
     if (nextId <= maxId) nextId = maxId + 1;
     return { accounts, nextId };
 }
@@ -98,6 +99,7 @@ function normalizeAccount(raw: any): Account {
     if (sessionGeneration) account.sessionGeneration = sessionGeneration;
     const gid = String(source.gid || '').trim();
     if (gid) account.gid = gid;
+    account.ownerId = String(source.ownerId || 'admin');
     return account;
 }
 
@@ -117,10 +119,15 @@ function addOrUpdateAccount(acc: Partial<Account> & { avatarUrl?: string; openid
         if (source[key] !== undefined) cleanAccount[key] = source[key];
     }
     acc = cleanAccount;
+    const currentAuth: any = getCurrentAuth();
     if (acc.id) {
         const idx = data.accounts.findIndex(a => a.id === acc.id);
         if (idx >= 0) {
             const previous: any = data.accounts[idx];
+            const previousOwnerId = String(previous.ownerId || 'admin');
+            if (currentAuth && !isAdminAuth(currentAuth) && previousOwnerId !== String(currentAuth.userId)) {
+                throw Object.assign(new Error('账号不存在或无权访问'), { status: 403 });
+            }
             const next: any = {
                 ...previous,
                 ...acc,
@@ -158,13 +165,23 @@ function addOrUpdateAccount(acc: Partial<Account> & { avatarUrl?: string; openid
             if (credentialRotated && (acc as any).wxCredentialNeedsRescan === undefined) {
                 delete next.wxCredentialNeedsRescan;
             }
+            next.ownerId = (isAdminAuth(currentAuth) && (acc as any).ownerId) ? String((acc as any).ownerId) : previousOwnerId;
             data.accounts[idx] = next;
             touchedAccountId = String(next.id || '');
         }
     } else {
+        const ownerId = isAdminAuth(currentAuth)
+            ? String((acc as any).ownerId || 'admin')
+            : String(currentAuth.userId);
+        const quota = userStore.getUserQuota(ownerId);
+        const ownedCount = data.accounts.filter(item => String((item as any).ownerId || 'admin') === ownerId).length;
+        if (ownedCount >= quota) {
+            throw new Error(`已达到账号数量上限（当前配额 ${quota} 个），请使用配额卡扩容或删除不用的账号`);
+        }
         const id = data.nextId++;
         touchedAccountId = String(id);
         data.accounts.push({
+            ownerId,
             id: touchedAccountId,
             name: acc.name || `账号${id}`,
             code: acc.code || '',
@@ -197,12 +214,33 @@ function deleteAccount(id: unknown): AccountsData {
     const { removeAccountConfig } = require('./account-config');
     const data = getAccounts();
     data.accounts = data.accounts.filter(a => a.id !== String(id));
-    if (data.accounts.length === 0) {
-        data.nextId = 1;
-    }
     saveAccounts(data);
     removeAccountConfig(id);
+    try {
+        const { purgeAccountArtifacts } = require('./account-artifacts');
+        purgeAccountArtifacts(id);
+    } catch { /* 清理附加缓存失败不阻断删号 */ }
+    try {
+        const { clearAccountRuntimeState } = require('../../services/account-runtime-state');
+        clearAccountRuntimeState(id);
+    } catch { /* ignore */ }
     return data;
+}
+
+function transferAccountsOwnership(fromUserId: string, toUserId: string): number {
+    const from = String(fromUserId || '').trim();
+    const to = String(toUserId || '').trim() || 'admin';
+    if (!from || from === to) return 0;
+    const data = getAccounts();
+    let moved = 0;
+    for (const account of data.accounts) {
+        if (String((account as any).ownerId || '') === from) {
+            (account as any).ownerId = to;
+            moved++;
+        }
+    }
+    if (moved > 0) saveAccounts(data);
+    return moved;
 }
 
 module.exports = {
@@ -212,4 +250,5 @@ module.exports = {
     normalizeAccountsData,
     addOrUpdateAccount,
     deleteAccount,
+    transferAccountsOwnership,
 };

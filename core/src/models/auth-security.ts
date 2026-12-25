@@ -41,7 +41,7 @@ function loadLoginAttempts(): void {
         const source = raw && typeof raw === 'object' ? raw : {};
         loginAttempts = {};
         for (const [key, value] of Object.entries(source)) {
-            if ((key === ADMIN_ATTEMPT_KEY || key.startsWith('ip:')) && value && typeof value === 'object') {
+            if ((key === ADMIN_ATTEMPT_KEY || key.startsWith('ip:') || key.startsWith('user:')) && value && typeof value === 'object') {
                 loginAttempts[key] = value as LoginAttempt;
             }
         }
@@ -57,7 +57,12 @@ function loadLoginAttempts(): void {
 function saveLoginAttempts(): void {
     ensureDataDir();
     try {
-        fs.writeFileSync(LOGIN_ATTEMPTS_FILE, JSON.stringify(loginAttempts, null, 2), 'utf8');
+        // 必须原子写：这份文件是暴力破解锁定状态的唯一载体。
+        // 裸 writeFileSync 在断电 / 容器被 kill 时可能留下半截 JSON，
+        // loadLoginAttempts 解析失败会退回空对象 —— 所有账号的 15 分钟锁定
+        // 会被静默清零，攻击者只要触发一次截断就能继续爆破。
+        const { writeJsonFileAtomic } = require('../services/json-db');
+        writeJsonFileAtomic(LOGIN_ATTEMPTS_FILE, loginAttempts);
     } catch (e: any) {
         console.error('保存登录尝试记录失败:', e.message);
     }
@@ -96,9 +101,15 @@ function checkRateLimit(ip: string): { allowed: boolean; remainingMs?: number; m
     return { allowed: true };
 }
 
-function checkAdminLockout(): { locked: boolean; remainingMs?: number; message?: string } {
+function attemptKeyOrAdmin(key?: string): string {
+    const next = String(key || '').trim();
+    return next || ADMIN_ATTEMPT_KEY;
+}
+
+function checkAdminLockout(key?: string): { locked: boolean; remainingMs?: number; message?: string } {
     cleanExpiredAttempts();
-    const attempt = loginAttempts[ADMIN_ATTEMPT_KEY];
+    const attemptKey = attemptKeyOrAdmin(key);
+    const attempt = loginAttempts[attemptKey];
     const now = Date.now();
     if (attempt?.lockedUntil && attempt.lockedUntil > now) {
         const remainingMs = attempt.lockedUntil - now;
@@ -107,24 +118,26 @@ function checkAdminLockout(): { locked: boolean; remainingMs?: number; message?:
     return { locked: false };
 }
 
-function recordFailedAttempt(): { locked: boolean; message?: string; remainingAttempts?: number } {
+function recordFailedAttempt(key?: string): { locked: boolean; message?: string; remainingAttempts?: number; remainingMs?: number } {
     const now = Date.now();
-    const attempt = loginAttempts[ADMIN_ATTEMPT_KEY] || { count: 0, firstAttempt: now };
+    const attemptKey = attemptKeyOrAdmin(key);
+    const attempt = loginAttempts[attemptKey] || { count: 0, firstAttempt: now };
     attempt.count++;
     attempt.lastAttempt = now;
-    loginAttempts[ADMIN_ATTEMPT_KEY] = attempt;
+    loginAttempts[attemptKey] = attempt;
     if (attempt.count >= MAX_LOGIN_ATTEMPTS) {
         attempt.lockedUntil = now + LOCKOUT_DURATION;
         saveLoginAttempts();
-        return { locked: true, message: `登录失败次数过多，账户已被锁定 ${LOCKOUT_DURATION / 60000} 分钟` };
+        return { locked: true, message: `登录失败次数过多，账户已被锁定 ${LOCKOUT_DURATION / 60000} 分钟`, remainingMs: LOCKOUT_DURATION };
     }
     saveLoginAttempts();
     return { locked: false, remainingAttempts: MAX_LOGIN_ATTEMPTS - attempt.count };
 }
 
-function clearFailedAttempts(): void {
-    if (loginAttempts[ADMIN_ATTEMPT_KEY]) {
-        delete loginAttempts[ADMIN_ATTEMPT_KEY];
+function clearFailedAttempts(key?: string): void {
+    const attemptKey = attemptKeyOrAdmin(key);
+    if (loginAttempts[attemptKey]) {
+        delete loginAttempts[attemptKey];
         saveLoginAttempts();
     }
 }
