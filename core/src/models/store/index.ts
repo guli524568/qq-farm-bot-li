@@ -65,6 +65,7 @@ module.exports = {
     getAccounts: accounts.getAccounts,
     addOrUpdateAccount: accounts.addOrUpdateAccount,
     deleteAccount: accounts.deleteAccount,
+    transferAccountsOwnership: accounts.transferAccountsOwnership,
 
     // 收获关联（大小号联动）：小号 → 大号
     getHarvestLink: harvestLinks.getHarvestLink,

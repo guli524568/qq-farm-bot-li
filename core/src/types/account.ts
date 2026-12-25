@@ -1,5 +1,6 @@
 export {};
 export interface Account {
+    ownerId?: string;
   id: string;
   name: string;
   code: string;
