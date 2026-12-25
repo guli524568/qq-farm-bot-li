@@ -386,7 +386,7 @@ onMounted(() => {
 
     <EmptyState v-if="!currentAccountId" title="请先选择账号" description="选择账号后读取密友数据" icon="i-carbon-user-avatar" bare />
     <EmptyState v-else-if="!currentAccountRunning" title="账号未运行" description="启动账号后即可读取密友数据" icon="i-carbon-connection-signal-off" bare />
-    <EmptyState v-else-if="loading && !overview" title="正在读取" description="正在向游戏服务端拉取密友数据…" icon="i-carbon-loading" bare />
+    <EmptyState v-else-if="loading && !overview" title="正在读取" description="正在向游戏服务端拉取密友数据…" icon="i-carbon-circle-dash" bare />
 
     <template v-else>
       <!-- 密友关系 -->
