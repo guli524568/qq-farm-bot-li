@@ -17,6 +17,7 @@ export interface AdminContext {
     server: Server | null;
     io: SocketIOServer | null;
     provider: any;
+    sessions: Map<string, any>;
 }
 
 function createAdminContext(dataProvider: any): AdminContext {
@@ -27,6 +28,7 @@ function createAdminContext(dataProvider: any): AdminContext {
         server: null,
         io: null,
         provider: dataProvider,
+        sessions: new Map(),
     };
 }
 
