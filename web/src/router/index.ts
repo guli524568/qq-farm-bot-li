@@ -3,6 +3,7 @@ import axios from 'axios'
 import NProgress from 'nprogress'
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAppUpdateStore } from '@/stores/app-update'
+import { useUserStore } from '@/stores/user'
 import { allMenuRoutes } from './menu'
 import 'nprogress/nprogress.css'
 
@@ -72,13 +73,18 @@ const router = createRouter({
       name: 'login',
       component: () => import('@/views/Login.vue'),
     },
+    {
+      path: '/register',
+      name: 'register',
+      component: () => import('@/views/Register.vue'),
+    },
   ],
 })
 
 router.beforeEach(async (to, _from) => {
   NProgress.start()
 
-  if (to.name === 'login') {
+  if (to.name === 'login' || to.name === 'register') {
     if (!adminToken.value) {
       validatedToken = ''
       return true
@@ -103,6 +109,14 @@ router.beforeEach(async (to, _from) => {
     adminToken.value = ''
     validatedToken = ''
     return { name: 'login' }
+  }
+
+  if (to.matched.some(record => record.meta.adminOnly)) {
+    const userStore = useUserStore()
+    if (!userStore.userInfo)
+      await userStore.fetchUserInfo()
+    if (!userStore.isAdmin)
+      return { name: 'dashboard' }
   }
 
   return true

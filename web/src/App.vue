@@ -16,11 +16,13 @@ import { useAppUpdateStore } from '@/stores/app-update'
 import { useStatusStore } from '@/stores/status'
 import { createNaiveThemeOverrides } from '@/ui/naive-theme'
 
-const { isDark } = storeToRefs(useAppStore())
+const appStore = useAppStore()
+const { isDark, currentTheme } = storeToRefs(appStore)
+const themeOverrides = computed(() => createNaiveThemeOverrides(currentTheme.value))
+
 const appUpdateStore = useAppUpdateStore()
 const statusStore = useStatusStore()
 const { realtimeReconnecting, realtimeReconnectCount, serverWebBuildId } = storeToRefs(statusStore)
-const themeOverrides = computed(() => createNaiveThemeOverrides(isDark.value))
 
 watch([realtimeReconnecting, realtimeReconnectCount], ([reconnecting, count]) => {
   appUpdateStore.syncSocketState(reconnecting, count)
@@ -32,6 +34,7 @@ watch(serverWebBuildId, (buildId) => {
 }, { immediate: true })
 
 onMounted(() => {
+  void appStore.fetchTheme()
   appUpdateStore.startMonitoring()
 })
 
@@ -51,9 +54,9 @@ onBeforeUnmount(() => {
     <NMessageProvider placement="top-right" :max="4" keep-alive-on-hover>
       <NDialogProvider>
         <NNotificationProvider placement="top-right" :max="4">
-          <div class="app-shell h-screen w-screen overflow-hidden">
-            <RouterView />
+          <div class="app-root app-shell h-screen w-screen overflow-hidden">
             <PanelStatusBanner />
+            <RouterView />
             <ToastContainer />
           </div>
         </NNotificationProvider>
