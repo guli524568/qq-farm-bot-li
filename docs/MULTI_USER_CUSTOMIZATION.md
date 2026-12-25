@@ -1,49 +1,47 @@
-# QQ农场（li 分支）多用户与 UI 定制说明
+# 多用户卡密与专属 UI 定制说明（`feature/multi-user-admin`）
 
-本分支基于 [`muyuewang/qq-farm-bot-li`](https://github.com/muyuewang/qq-farm-bot-li)（`feature/multi-user-admin` 分支），移植了 `guli524568/qq-farm-bot`（`feature/multi-user-admin` 分支）的 UI 设计与多用户后台能力，同时完整保留 `qq-farm-bot-li` 自身的业务逻辑、页面与外部服务架构。
+本分支基于 `muyuewang/qq-farm-bot-li`（fork 时 `main` @ `85e246703b594cfbc663e66cc4bed620fe8bf8ea`）定制开发，
+UI 与多用户/卡密体系来自 `guli524568/qq-farm-bot` 的 `feature/multi-user-admin` 分支，并针对 li 版架构做了适配。
 
-## 1. 保留的 li 分支特性
+## 分支策略
+- `main`：保持与上游 `muyuewang/qq-farm-bot-li` 一致，用于跟踪上游更新。
+- `feature/multi-user-admin`：本定制分支（多用户 + 卡密 + 专属 UI）。
 
-- **业务核心**：li 分支的农场、牧场、餐厅、渔场、小馆、商城、图鉴、种子商城、背包、任务、好友互动、活动、科技、联盟、俱乐部、密友、离线托管、每日礼包等全部业务逻辑与页面保持原版，不做删改。
-- **进程与网络架构**：保留 li 的 `web-server` + `session-host` 双进程/会话宿主模式、远程登录/扫码登录（NapCat、外部 code 服务）、MITM/远程 Session 接入、`PageTabs` 多标签页机制与 `runtime/` 数据目录结构。
-- **li 专属页面与弹窗**：`Friends.vue`（好友互动/互偷/访客记录）、`MysteryShop.vue`（神秘商店）、`PetShop.vue`（宠物商店）、`AccountModal.vue`（登录态与网络配置弹窗）等保留 li 的实现并适配新的多用户权限体系。
+## 已移植的多用户能力
+1. **用户体系**：`core/src/models/user-store.ts`（`data/users.json`），首次启动自动把原 `admin.json` 迁移为管理员账号（`id: 'admin'`），原管理员密码不失效。
+2. **卡密系统**：支持时间卡（天/月等时长，可附默认配额）、配额卡、注册设置（是否必须卡密注册、默认时长/配额）、批量生成与删除、公开卡密续费与找回密码。
+3. **账号归属与配额隔离**：
+   - 账号新增 `ownerId` 归属字段（历史无归属账号默认归 `admin`）。
+   - `AsyncLocalStorage`（`core/src/services/auth-context.ts`）贯穿 HTTP 请求、Socket.IO 订阅与异步任务，账号列表、日志、状态、账号增删改与策略读写均按归属过滤/校验。
+   - 新增账号受 `getUserQuota(userId)` 配额限制，达到上限返回明确提示；删除全部账号不再重置 `nextId = 1`，避免 ID 复用导致跨用户数据串号。
+4. **会话与角色安全**：
+   - `session-tokens.ts` 在 `data/admin-sessions.json` 持久化 `{ hash, issuedAt, userId }`，后端重启后普通用户仍识别为 `user`（不会变成管理员），支持 `revokeUser(userId)` 只踢指定用户会话。
+   - 普通用户改密只注销本人会话；管理员改密同步更新 `admin.json` 与凭据指纹。
+   - 到期用户访问业务接口返回 `403 errorType=expired`，仍可访问 `/api/user/me`、`/api/user/renew` 自助查询与卡密续费，续费成功后立即恢复；禁用/删除用户立即失效。
+   - 管理类接口（`/api/admin/*`、系统更新、全局系统配置、登录设置写操作、SMTP、口令码等）仅管理员可访问；普通用户读取 `/api/settings/login-config` 只返回扫码开关布尔值（不泄露 NapCat 地址与密钥）。
+5. **公告中心**：`/api/announcements`（登录可读，仅管理员可发布）+ 顶栏公告中心弹窗 + 登录公告弹窗（可设置今日不再提示）。
+6. **侧栏「我的 Token」卡片与我的账户续费**：侧栏显示当前登录 Token 与一键复制；设置页「我的账户与卡密续费」展示已用配额/配额上限/到期时间并支持输入卡密一键续费。
 
-## 2. 移植的 UI 设计
+## 已移植的 UI 设计系统
+- 8 套主题（`light-blue` / `light-green` / `light-pink` / `dark-blue` / `dark-purple` / `dark-teal` / `dark-orange` / `dark-red`），首屏防闪烁脚本、Naive UI 主题联动覆盖（`createNaiveThemeOverrides`）。
+- `web/src/components/ui/` 自绘组件库（`BaseButton`、`BaseInput`、`BaseSelect`、`BaseSwitch`、`SegmentedTabs`、`SceneSwitch` 等）与滑行提示指令 `v-glide-tooltip`。
+- 分组侧栏（我的庄园 / 探索与成长 / 管理）+ 农场/牧场场景切换 + `DefaultLayout` 顶栏面包屑、公告、账号切换菜单与移动端底部导航。
 
-- **专属侧边栏（`Sidebar.vue`）**：可折叠侧栏（收起后仅图标）、分组菜单（总览 / 农场 / 牧场 / 社交互动 / 商业 / 系统）、滚动记忆、侧栏底部**“我的 Token”卡片**（仅普通用户可见，一键复制自己的 API Token）、主题切换入口、公告铃铛（带未读红点）。
-- **主题系统**：8 套配色主题（`ThemePalette.vue`、`ThemeToggle.vue`、`stores/app.ts`），支持暗色模式、主题面板弹窗与本地持久化。
-- **公告中心**：`AnnouncementCenter.vue`（侧边栏抽屉式公告中心）、`LoginAnnouncementPopup.vue`（登录后弹窗公告）、`stores/announcement.ts`，支持普通用户查看已发布公告、管理员在设置页发布/编辑/删除公告。
-- **顶栏与菜单**：`TopAccountMenu.vue`（右上角头像下拉切换账号，优先显示当前登录用户身份，普通用户只看到自己的托管账号）、`CloseFriendPanel.vue`（密友面板换肤）、`DefaultLayout.vue`（侧栏 + 顶栏 + `PageTabs` + 主内容区布局）、`menu.ts` 与 `ranch-menu.ts`（合并“我的账号 / 用户与卡密管理”入口并按角色过滤）。
-- **登录 / 注册 / 设置 / 用户管理页面**：全新设计的 `Login.vue`、`Register.vue`（注册需填写**时间卡密**，可设置时长或永久，默认配额 1）、`Users.vue`（用户管理 + 卡密后台双 Tab）、`Settings.vue`（常规/账户/网络/用户/公告/关于分区，管理员与普通用户看到不同设置项）。
+## 保留的 li 版能力（未覆盖）
+- **session-host 独立会话宿主**（后端更新不断线、预构建与在线更新回滚、`webBuildId` 版本广播与 `PanelStatusBanner` 在线更新提示）。
+- **li 最新业务功能与页面**：密友 4 级帮收帮种、雪乡围炉、活动中心 `ActivityCenter.vue`、农场 `Dashboard.vue` / `Personal.vue` 等、牧场 `Ranch*.vue` 与完整策略/自动化表单、节气日历 `SolarCalendar.vue` 等。
+- `Settings.vue` 保留 li 的完整账号管理/策略/自动化能力，仅对非管理员隐藏全局运行环境、登录设置、推送渠道、QQ 机器人、官方资源同步和版本更新区块，并新增「我的账户」续费卡。
 
-## 3. 移植的多用户、卡密与配额隔离能力
+## 后续如需部署到 NAS Docker（本轮未执行）
+- 本定制分支暂未改动 `Dockerfile` / `docker-compose*` 与 `tools/record-build.cjs` 等部署链路。
+- 部署前需注意：
+  1. li 的镜像/在线更新脚本若包含构建指纹校验，需确认定制代码提交后重新构建镜像；
+  2. `users.json`、`admin-sessions.json` 存放在 `FARM_DATA_DIR`（`data/` 目录）下，需随 `data` 卷持久化；
+  3. 建议在 NAS 先部署独立测试容器验证完整登录、扫码与游戏循环后再考虑正式切换。
 
-- **用户体系与权限**（`core/src/services/user-store.ts`、`auth.ts`、`admin-auth.ts`）：
-  - 角色分为 `admin`（管理员，仅由部署者通过环境变量或初始配置指定）与 `user`（普通注册用户，管理端创建的用户也一律是普通用户）。
-  - 支持开放/关闭注册开关；普通用户登录后可修改自己的密码（首次登录强制改密可配）。
-  - 支持账号到期时间（`expiresAt`）、永久有效（`isPermanent`）、禁用/启用（禁用立即失效所有会话）。
-- **卡密系统**（`card-key-store.ts`）：
-  - **时间卡**：设置使用时长（小时/天）或永久有效，以及注册初始配额（默认 1），用于新用户注册或给用户续期。
-  - **额度卡**：设置增加的配额数值（`value`），用于给用户续费增加账号配额。
-  - 每张卡密**只能使用一次**，核销后记录使用人、使用时间；支持启用/禁用、兑换截止时间、批量生成（最多 100 张，自动导出 TXT）、批量删除、复制、导出。
-- **账号配额与归属隔离**（`account-store.ts`、`ownership.ts`、`session-host` 配额校验）：
-  - 每个普通用户拥有 `accountQuota`（默认 1，管理员不限），名下托管账号数不得超过配额，超出时拒绝新增/启动并提示续费。
-  - 普通用户只能查看、添加、修改、删除、切换**自己名下**的农场账号；接口层强制按用户归属过滤，越权访问他人账号返回 403/404。
-  - 管理员可查看/管理全部账号，可将账号分配给用户或在删除用户时将账号转交给管理员。
-- **续费入口**：
-  - 管理端 `Users.vue`：给指定用户核销时间卡/额度卡续费。
-  - 用户端 `Settings.vue` → 账户设置：输入卡密自助续费（时间卡延期、额度卡加配额），并实时显示当前有效期与配额使用情况。
-- **我的 Token**：侧栏左下角展示当前普通用户专属 API Token（可复制、可重置），便于对接外部工具时按用户隔离调用。
-
-## 4. 与原版 `qq-farm-bot-li` 的配置差异
-
-- 首次启动如果数据目录没有管理员账号，会使用环境变量 `ADMIN_USERNAME`（默认 `admin`）与 `ADMIN_PASSWORD`（默认随机生成并打印到服务端控制台日志，或在首次启动向导中设置）创建管理员。请部署后在“设置 → 账户设置”中及时修改管理员密码。
-- 普通用户注册入口：`/#/register`（需管理员在“用户与卡密管理”中开启注册并生成时间卡密）。
-- 多用户数据保存在 `runtime/data/`（用户数据 `users.json`、卡密 `card-keys.json`、公告 `announcements.json` 等）以及按用户隔离的账号配置中，**升级代码或重建容器时务必挂载保留 `runtime` 目录**。
-
-## 5. 部署注意（本次仅修改代码，未构建/部署 Docker）
-
-本仓库本次提交**仅包含源码改动**，未构建或更新任何 Docker 镜像/容器。后续如需部署到极空间 NAS：
-
-1. li 分支使用 `web-server` + `session-host` 架构，构建镜像与启动脚本请沿用 li 原版 `Dockerfile` / `docker-compose.yml`（若仓库中有），并确保会话宿主与 Web 服务挂载同一个 `runtime` 数据卷，以便共享用户、卡密与账号配额数据。
-2. 部署前建议在测试环境验证：管理员登录 → 创建时间卡/额度卡 → 普通用户注册与登录 → 普通用户绑定账号（验证配额上限与隔离）→ 卡密续费 → 我的 Token 复制。
+## 本地验证记录
+- `core`: `tsc --noEmit` 与完整 `tsc` 编译通过。
+- `web`: `vue-tsc -b` 类型检查与 `vite build` 生产构建通过。
+- 多用户逻辑冒烟测试（配额、跨用户写隔离、持久化会话角色保持、按用户注销、到期拦截与卡密恢复）：5/5 通过。
+- 真实 HTTP 端到端集成测试（启动 `startAdminServer` 验证登录、卡密注册、账号隔离、403 管理员守卫、NapCat 字段脱敏、公告读写权限、到期自助续费、禁用踢下线）：10/10 通过。
+- li 原版相关单测（账号增删/重启逻辑、SMTP/邮件、系统配置持久化、游历协议等）：81/81 通过。

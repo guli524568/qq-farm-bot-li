@@ -1,323 +1,322 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import api, { getApiErrorMessage } from '@/api'
-import BaseButton from '@/components/ui/BaseButton.vue'
-import BaseCard from '@/components/ui/BaseCard.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
+import BrandMark from '@/components/ui/BrandMark.vue'
 
 const router = useRouter()
-
-const form = reactive({
-  username: '',
-  password: '',
-  confirmPassword: '',
-  cardCode: '',
-})
-
+const cardKey = ref('')
+const username = ref('')
+const password = ref('')
+const confirmPassword = ref('')
 const loading = ref(false)
-const checkingStatus = ref(true)
-const error = ref('')
+const succeeded = ref(false)
 const allowRegistration = ref(true)
+const checkingConfig = ref(true)
+const errorMessage = ref('')
 
-const canSubmit = computed(() => {
-  return Boolean(
-    form.username.trim()
-    && form.password
-    && form.confirmPassword
-    && form.cardCode.trim()
-    && allowRegistration.value
-    && !loading.value
-    && !checkingStatus.value,
-  )
+const usernameValid = computed(() => {
+  const name = username.value.trim()
+  if (!name) return { valid: false, message: '' }
+  if (!/^[A-Za-z0-9_]{3,32}$/.test(name)) return { valid: false, message: '需为 3-32 位字母、数字或下划线' }
+  return { valid: true, message: '' }
 })
 
-onMounted(async () => {
+async function loadConfig() {
   try {
-    const res = await api.get('/api/auth/registration-status', { skipAuthRedirect: true } as any)
+    const res = await api.get('/api/auth/registration-config')
     allowRegistration.value = res.data?.data?.allowRegistration !== false
-  } catch {
+  }
+  catch {
     allowRegistration.value = true
-  } finally {
-    checkingStatus.value = false
   }
-})
+  finally {
+    checkingConfig.value = false
+  }
+}
 
-async function handleRegister() {
-  error.value = ''
-  const username = form.username.trim()
-  if (!/^[A-Za-z0-9_]{3,32}$/.test(username)) {
-    error.value = '用户名需为 3-32 位字母、数字或下划线'
-    return
-  }
-  if (form.password.length < 6) {
-    error.value = '密码长度至少 6 位'
-    return
-  }
-  if (form.password !== form.confirmPassword) {
-    error.value = '两次输入的密码不一致'
-    return
-  }
-  const code = form.cardCode.trim()
-  if (!code) {
-    error.value = '请输入注册时间卡密'
-    return
-  }
+function validate(): string {
+  if (!cardKey.value.trim()) return '请输入卡密'
+  if (!usernameValid.value.valid) return usernameValid.value.message || '请输入用户名'
+  if (password.value.length < 6) return '密码长度至少 6 位'
+  if (!/[a-z]/.test(password.value) && !/[A-Z]/.test(password.value)) return '密码需包含字母'
+  if (!/\d/.test(password.value)) return '密码需包含数字'
+  if (password.value !== confirmPassword.value) return '两次输入的密码不一致'
+  return ''
+}
 
+async function handleSubmit() {
+  if (loading.value) return
+  errorMessage.value = validate()
+  if (errorMessage.value) return
   loading.value = true
   try {
-    const res = await api.post(
-      '/api/auth/register',
-      {
-        username,
-        password: form.password,
-        cardCode: code,
-      },
-      { skipAuthRedirect: true } as any,
-    )
-
-    const data = res.data?.data
-    if (data?.token) {
-      localStorage.setItem('token', data.token)
+    const res = await api.post('/api/register', {
+      username: username.value.trim(),
+      password: password.value,
+      cardKey: cardKey.value.trim(),
+    })
+    if (res.data.ok) {
+      succeeded.value = true
+      setTimeout(() => router.push('/login'), 1200)
     }
-    router.push('/')
-  } catch (err: any) {
-    error.value = getApiErrorMessage(err, '注册失败，请检查卡密是否有效')
-  } finally {
+    else {
+      errorMessage.value = res.data.error || '注册失败'
+    }
+  }
+  catch (e: any) {
+    errorMessage.value = getApiErrorMessage(e, '注册失败，请稍后重试')
+  }
+  finally {
     loading.value = false
   }
 }
+
+onMounted(loadConfig)
 </script>
 
 <template>
-  <div class="auth-page">
-    <div class="auth-glow" />
-    <BaseCard class="auth-card" elevated>
-      <div class="auth-brand">
-        <div class="auth-logo">
-          <span class="i-carbon-sprout" />
-        </div>
-        <h1>创建账号</h1>
-        <p>使用时间卡密注册，开启专属农场托管</p>
+  <main class="register-container">
+    <section class="register-card">
+      <div v-if="succeeded" class="register-success">
+        <span class="success-icon"><span class="i-carbon-checkmark-filled" /></span>
+        <h1>注册成功</h1>
+        <p>正在跳转到登录页，请使用新账号登录。</p>
+        <RouterLink to="/login" class="primary-link">
+          立即登录
+        </RouterLink>
       </div>
 
-      <div v-if="checkingStatus" class="status-tip">
-        正在检查注册状态…
-      </div>
+      <template v-else>
+        <header class="register-head">
+          <span class="logo-icon"><BrandMark :size="34" /></span>
+          <div>
+            <span class="kicker">QQ FARM</span>
+            <h1>注册账号</h1>
+            <p>注册后登录，即可管理自己名下的农场账号。</p>
+          </div>
+        </header>
 
-      <div v-else-if="!allowRegistration" class="closed-box">
-        <span class="i-carbon-locked text-3xl" />
-        <h2>暂未开放注册</h2>
-        <p>管理员当前已关闭新用户注册，请稍后再试或联系管理员。</p>
-        <BaseButton variant="secondary" class="w-full" @click="router.push('/login')">
-          返回登录
-        <BaseButton>
-      </div>
-
-      <form v-else class="auth-form" @submit.prevent="handleRegister">
-        <div v-if="error" class="error-banner">
-          <span class="i-carbon-warning" />
-          <span>{{ error }}</span>
+        <div v-if="checkingConfig" class="state-box">
+          正在检查注册状态…
+        </div>
+        <div v-else-if="!allowRegistration" class="state-box state-box--warn">
+          当前已关闭新用户注册，请联系管理员开启。
         </div>
 
-        <div class="field">
-          <label>用户名</label>
-          <BaseInput
-            v-model="form.username"
-            placeholder="3-32 位字母、数字或下划线"
-            autocomplete="username"
-            :disabled="loading"
-          />
-        </div>
+        <form v-else class="register-form" @submit.prevent="handleSubmit">
+          <label class="field">
+            <span>卡密</span>
+            <BaseInput v-model="cardKey" placeholder="请输入管理员提供的卡密" autocomplete="off" />
+            <small>注册必须填写时间卡密，每张卡密仅可使用一次；注册后获得卡密设置的账号配额和有效期</small>
+          </label>
 
-        <div class="field">
-          <label>登录密码</label>
-          <BaseInput
-            v-model="form.password"
-            type="password"
-            placeholder="至少 6 位"
-            autocomplete="new-password"
-            :disabled="loading"
-          />
-        </div>
+          <label class="field">
+            <span>用户名</span>
+            <BaseInput v-model="username" placeholder="3-32 位字母、数字或下划线" autocomplete="username" />
+            <small v-if="username && !usernameValid.valid">{{ usernameValid.message }}</small>
+          </label>
 
-        <div class="field">
-          <label>确认密码</label>
-          <BaseInput
-            v-model="form.confirmPassword"
-            type="password"
-            placeholder="再次输入密码"
-            autocomplete="new-password"
-            :disabled="loading"
-          />
-        </div>
+          <label class="field">
+            <span>密码</span>
+            <BaseInput v-model="password" type="password" placeholder="至少 6 位，建议字母+数字" autocomplete="new-password" />
+            <small>密码需包含字母和数字，至少 6 位</small>
+          </label>
 
-        <div class="field">
-          <label>时间卡密</label>
-          <BaseInput
-            v-model="form.cardCode"
-            placeholder="输入注册时间卡密，例如 QF-XXXX-XXXX-XXXX"
-            :disabled="loading"
-          />
-          <p class="field-hint">
-            新用户注册需使用时间卡密，有效期与初始账号配额由卡密决定。
-          </p>
-        </div>
+          <label class="field">
+            <span>确认密码</span>
+            <BaseInput v-model="confirmPassword" type="password" placeholder="再次输入密码" autocomplete="new-password" />
+          </label>
 
-        <BaseButton
-          variant="primary"
-          size="lg"
-          class="w-full"
-          type="submit"
-          :loading="loading"
-          :disabled="!canSubmit"
-        >
-          {{ loading ? '注册中…' : '立即注册' }}
-        </BaseButton>
+          <div v-if="errorMessage" class="error-box" role="alert">
+            <span class="i-carbon-warning-alt" /> {{ errorMessage }}
+          </div>
 
-        <div class="auth-footer">
-          <span>已有账号？</span>
-          <a href="#/login" @click.prevent="router.push('/login')">直接登录</a>
-        </div>
-      </form>
-    </BaseCard>
-  </div>
+          <button class="submit-btn" type="submit" :disabled="loading">
+            {{ loading ? '正在注册…' : '注册' }}
+          </button>
+        </form>
+
+        <footer class="register-footer">
+          已有账号？
+          <RouterLink to="/login" class="login-link">
+            返回登录
+          </RouterLink>
+        </footer>
+      </template>
+    </section>
+  </main>
 </template>
 
 <style scoped>
-.auth-page {
-  position: relative;
+.register-container {
+  display: grid;
+  min-height: 100dvh;
+  place-items: center;
+  padding: 28px 18px;
+  color: var(--theme-text);
+  background: var(--app-bg);
+}
+
+.register-card {
+  width: min(440px, 100%);
+  padding: 30px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--ui-radius-card);
+  background: var(--surface-1);
+  box-shadow: var(--glass-edge), var(--glass-shadow);
+}
+
+.register-head {
   display: flex;
   align-items: center;
-  justify-content: center;
-  min-height: 100vh;
-  padding: 24px 16px;
-  background: var(--bg-primary, #f4f7fb);
-  overflow: hidden;
+  gap: 14px;
+  padding-bottom: 22px;
+  border-bottom: 1px solid var(--surface-border);
 }
 
-.auth-glow {
-  position: absolute;
-  top: -20%;
-  left: 50%;
-  width: 720px;
-  height: 720px;
-  transform: translateX(-50%);
-  background: radial-gradient(circle, rgba(59, 130, 246, 0.12), transparent 65%);
-  pointer-events: none;
-}
-
-.auth-card {
-  position: relative;
-  width: 100%;
-  max-width: 420px;
-  padding: 32px 28px;
-  border-radius: 20px;
-}
-
-.auth-brand {
-  text-align: center;
-  margin-bottom: 24px;
-}
-
-.auth-logo {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.logo-icon {
+  display: grid;
   width: 56px;
   height: 56px;
+  flex: none;
+  place-items: center;
+  border: 1px solid var(--surface-border);
   border-radius: 16px;
-  background: rgba(37, 99, 235, 0.1);
-  color: #2563eb;
-  font-size: 28px;
-  margin-bottom: 14px;
+  background: var(--surface-2);
 }
 
-.auth-brand h1 {
-  font-size: 22px;
-  font-weight: 700;
-  color: var(--text-primary);
-  margin: 0 0 6px;
-}
-
-.auth-brand p {
-  font-size: 13px;
-  color: var(--text-secondary);
-  margin: 0;
-}
-
-.auth-form {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.field label {
-  display: block;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-primary);
-  margin-bottom: 7px;
-}
-
-.field-hint {
-  margin: 6px 0 0;
+.kicker {
   font-size: 11px;
-  color: var(--text-secondary);
+  letter-spacing: 0.14em;
+  color: var(--muted-text);
+}
+
+.register-head h1 {
+  margin: 2px 0 4px;
+  font-size: 22px;
+}
+
+.register-head p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted-text);
   line-height: 1.5;
 }
 
-.error-banner {
+.register-form {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 22px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.field small {
+  font-weight: 400;
+  color: var(--muted-text);
+}
+
+.error-box {
   padding: 10px 12px;
+  border: 1px solid rgba(220, 38, 38, 0.35);
   border-radius: 10px;
-  background: rgba(239, 68, 68, 0.1);
+  background: rgba(220, 38, 38, 0.08);
   color: #dc2626;
-  font-size: 12px;
-}
-
-.status-tip {
-  text-align: center;
-  color: var(--text-secondary);
   font-size: 13px;
-  padding: 16px 0;
+  line-height: 1.5;
 }
 
-.closed-box {
-  text-align: center;
-  padding: 12px 0 4px;
-  color: var(--text-secondary);
+.submit-btn {
+  height: 44px;
+  margin-top: 4px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--ui-primary, #3b82f6);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
 }
 
-.closed-box h2 {
-  margin: 12px 0 8px;
-  font-size: 17px;
-  color: var(--text-primary);
+.submit-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
 }
 
-.closed-box p {
-  margin: 0 0 20px;
-  font-size: 13px;
+.state-box {
+  margin-top: 22px;
+  padding: 16px;
+  border: 1px solid var(--surface-border);
+  border-radius: 12px;
+  background: var(--surface-2);
+  font-size: 14px;
   line-height: 1.6;
 }
 
-.auth-footer {
-  display: flex;
-  justify-content: center;
-  gap: 6px;
-  font-size: 13px;
-  color: var(--text-secondary);
+.state-box--warn {
+  color: #b45309;
 }
 
-.auth-footer a {
-  color: #2563eb;
+.register-footer {
+  margin-top: 18px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted-text);
+}
+
+.login-link {
+  color: var(--ui-primary, #3b82f6);
   font-weight: 600;
   text-decoration: none;
 }
 
-.auth-footer a:hover {
-  text-decoration: underline;
+.register-success {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 0 4px;
+  text-align: center;
+}
+
+.success-icon {
+  display: grid;
+  width: 58px;
+  height: 58px;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(22, 163, 74, 0.12);
+  color: #16a34a;
+  font-size: 32px;
+}
+
+.register-success h1 {
+  margin: 4px 0 0;
+  font-size: 21px;
+}
+
+.register-success p {
+  margin: 0;
+  color: var(--muted-text);
+  font-size: 13px;
+}
+
+.primary-link {
+  margin-top: 10px;
+  padding: 10px 22px;
+  border-radius: 12px;
+  background: var(--ui-primary, #3b82f6);
+  color: #fff;
+  text-decoration: none;
+  font-weight: 600;
 }
 </style>
