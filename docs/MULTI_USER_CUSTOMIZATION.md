@@ -48,4 +48,4 @@ UI 与多用户/卡密体系来自 `guli524568/qq-farm-bot` 的 `feature/multi-u
 
 ## 设置页代码组织说明
 
-为便于模块化维护，`web/src/views/Settings.vue` 保留了完整的页面模板（模板内联以便 `vue-tsc` 做模板类型检查）与页面绑定，页面脚本逻辑抽取至 `web/src/views/settings/settings-setup.ts`（`useSettingsPage`），页面 scoped 样式抽取至 `web/src/views/settings/settings.css`（通过 `<style scoped src>` 引用）。业务逻辑与原单文件实现完全一致。
+为便于模块化维护，`web/src/views/Settings.vue` 保留了完整的页面模板（模板内联以便 `vue-tsc` 做模板类型检查）与页面绑定，页面脚本逻辑抽取至 `web/src/views/settings/settings-setup.ts`（`useSettingsPage` 组装入口）及其子模块 `settings-part1.ts`、`settings-part2.ts`（`createSettingsPart1` / `createSettingsPart2`），页面 scoped 样式抽取至 `web/src/views/settings/settings.css`（通过 `<style scoped src>` 引用）。业务逻辑与原单文件实现完全一致。
