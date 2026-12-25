@@ -100,6 +100,7 @@ export default defineConfig(({ command, mode }) => {
       chunkSizeWarningLimit: 1000,
     },
     define: {
+      __APP_VERSION_LABEL__: JSON.stringify(`v${webPackageJson.version}`),
       __APP_VERSION__: JSON.stringify(webPackageJson.version),
       __WEB_BUILD_ID__: JSON.stringify(webBuildId),
     },
